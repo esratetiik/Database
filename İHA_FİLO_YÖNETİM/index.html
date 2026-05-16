@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>İHA Filo Kontrol Merkezi</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #f0f2f5; margin: 0; }
+        .navbar { background: #1a2a3a; padding: 15px; text-align: center; color: white; position: sticky; top: 0; z-index: 100; }
+        .navbar button { background: none; border: 1px solid transparent; color: #bdc3c7; padding: 10px 15px; cursor: pointer; transition: 0.3s; font-weight: bold; margin: 0 5px; }
+        .navbar button:hover, .navbar button.aktif { color: white; border-bottom: 2px solid #3498db; }
+        
+        .container { max-width: 900px; margin: 30px auto; background: white; padding: 25px; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+        .sekme { display: none; }
+        .sekme.aktif { display: block; }
+        
+        h2 { border-bottom: 2px solid #eee; padding-bottom: 10px; color: #2c3e50; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
+        th { background: #f8f9fa; }
+        
+        
+        .form-grubu { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; }
+        input, select { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; }
+        .btn-aksiyon { background: #3498db; color: white; border: none; padding: 12px 20px; border-radius: 6px; cursor: pointer; font-weight: bold; width: 100%; margin-top: 10px; }
+
+        #harita {
+            height: 400px;
+            width: 100%;
+            margin-top: 20px;
+            border-radius: 10px;
+            border: 2px solid #2c3e50;
+            display: none; }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+
+    <div class="navbar">
+        <button class="aktif" onclick="sekmeAc('iha', this); ihaListesiYukle();">İHA Sicili</button>
+        <button onclick="sekmeAc('personel', this); personelleriGetir();">Personel Listesi</button>
+        <button onclick="sekmeAc('ekle', this)">Personel Ekle</button>
+        <button onclick="sekmeAc('telemetri', this); telemetriGetir();">Telemetri Takip</button>
+        <button onclick="sekmeAc('analiz', this); grafikleriCiz();">Filo Analizi</button>
+    </div>
+
+    <div class="container">
+        <div id="sekme-iha" class="sekme aktif">
+            <h2>İHA Operasyonel Sicil Sorgulama</h2>
+            <div class="form-grubu">
+                <label>İHA Kuyruk Numarası Seçin veya Yazın:</label>
+                <input list="ihaListesi" id="kuyrukNoInput" placeholder="Tıklayın veya yazın...">
+                <datalist id="ihaListesi">
+                    </datalist>
+            </div>
+            <button class="btn-aksiyon" onclick="ihaSorgula()">Verileri Getir</button>
+            <div id="ihaSonuc" style="display:none; margin-top:20px;"></div>
+        </div>
+
+        <div id="sekme-personel" class="sekme">
+            <h2>Aktif Filo Personeli</h2>
+            <table id="personelTablo"><thead><tr><th>Ad Soyad</th><th>Rol</th><th>Sertifika</th></tr></thead><tbody></tbody></table>
+        </div>
+
+        <div id="sekme-ekle" class="sekme">
+            <h2>Yeni Personel Kaydı</h2>
+            <div class="form-grubu"><label>Ad Soyad:</label><input type="text" id="p_ad"></div>
+            <div class="form-grubu"><label>Rol:</label><input type="text" id="p_rol"></div>
+            <div class="form-grubu"><label>Sertifika No:</label><input type="text" id="p_sertifika"></div>
+            <button class="btn-aksiyon" style="background:#27ae60" onclick="personelKaydet()">Veritabanına Ekle</button>
+        </div>
+
+        <div id="sekme-telemetri" class="sekme">
+            <h2>Anlık Telemetri Kayıtları (Son 20)</h2>
+            <table id="telemetriTablo"><thead><tr><th>Zaman</th><th>İHA</th><th>Konum (Lat/Lon)</th><th>İrtifa</th><th>Hız</th><th>Batarya</th></tr></thead><tbody></tbody></table>
+            <div id="harita"></div>
+        </div>
+
+        <div id="sekme-analiz" class="sekme">
+            <h2>Filo Kullanım Analizi</h2>
+            <div style="width: 100%; max-width: 500px; margin: auto;">
+            <canvas id="ucusGrafigi"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function sekmeAc(id, btn) {
+            document.querySelectorAll('.sekme').forEach(s => s.classList.remove('aktif'));
+            document.querySelectorAll('.navbar button').forEach(b => b.classList.remove('aktif'));
+            document.getElementById('sekme-' + id).classList.add('aktif');
+            btn.classList.add('aktif');
+        }
+
+       
+        window.onload = ihaListesiYukle;
+
+        function ihaListesiYukle() {
+            fetch('http://127.0.0.1:5000/api/ihalar')
+                .then(res => res.json())
+                .then(data => {
+                    const dl = document.getElementById('ihaListesi');
+                    dl.innerHTML = '';
+                    data.forEach(iha => { dl.innerHTML += `<option value="${iha.kuyruk_no}">`; });
+                });
+        }
+
+        function ihaSorgula() {
+            const kno = document.getElementById('kuyrukNoInput').value;
+            fetch(`http://127.0.0.1:5000/api/sicil/${kno}`)
+                .then(res => res.json())
+                .then(data => {
+                    const div = document.getElementById('ihaSonuc');
+                    div.style.display = 'block';
+                    div.innerHTML = `<h3>Sonuç: ${data["Model"]}</h3>
+                        <p><b>Durum:</b> ${data["Güncel Durum"]}</p>
+                        <p><b>Toplam Görev:</b> ${data["Çıktığı Toplam Görev"]}</p>
+                        <p><b>Hedef Tespiti:</b> ${data["Toplam Hedef Tespiti"]}</p>`;
+                });
+        }
+
+        function personelleriGetir() {
+            fetch('http://127.0.0.1:5000/api/personeller').then(res => res.json()).then(data => {
+                const tbody = document.querySelector('#personelTablo tbody');
+                tbody.innerHTML = data.map(p => `<tr><td>${p.ad_soyad}</td><td>${p.rol}</td><td>${p.sertifika_no}</td></tr>`).join('');
+            });
+        }
+
+        function personelKaydet() {
+            const veri = { ad_soyad: document.getElementById('p_ad').value, rol: document.getElementById('p_rol').value, sertifika_no: document.getElementById('p_sertifika').value };
+            fetch('http://127.0.0.1:5000/api/personel/ekle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(veri)
+            }).then(res => res.json()).then(d => { alert(d.mesaj || d.hata); });
+        }
+
+    
+        let map; 
+        let marker; 
+
+        function haritayiBaslat(lat, lon, kuyrukNo) {
+            const haritaDiv = document.getElementById('harita');
+            haritaDiv.style.display = 'block';
+
+    
+            if (!map) {
+                map = L.map('harita').setView([lat, lon], 10);
+               L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                   attribution: '© OpenStreetMap'
+                }).addTo(map);
+            } else {
+                map.setView([lat, lon], 10);
+            }
+
+    
+        if (marker) map.removeLayer(marker);
+            marker = L.marker([lat, lon]).addTo(map)
+            .bindPopup(`<b>${kuyrukNo}</b>`)
+           .openPopup();
+    }
+
+
+function telemetriGetir() {
+    fetch('http://127.0.0.1:5000/api/telemetri')
+        .then(res => res.json())
+        .then(data => {
+            const tbody = document.querySelector('#telemetriTablo tbody');
+            tbody.innerHTML = data.map(t => `
+                <tr style="cursor:pointer" onclick="haritayiBaslat(${t.enlem}, ${t.boylam}, '${t.kuyruk_no}')">
+                    <td>${t.zaman_damgasi}</td>
+                    <td>${t.kuyruk_no}</td>
+                    <td>${t.enlem} / ${t.boylam}</td>
+                    <td>${t.irtifa_metre} m</td> <td>${t.hiz_knot} knot</td>  <td>%${t.batarya_yuzdesi}</td> <td><button style="padding:5px; font-size:12px;">Haritada Gör</button></td>
+                </tr>`).join('');
+        });
+}
+
+let myChart; 
+
+function grafikleriCiz() {
+    fetch('http://127.0.0.1:5000/api/istatistikler')
+        .then(res => res.json())
+        .then(data => {
+            const modeller = data.map(d => d.model);
+            const saatler = data.map(d => d.toplam_saat);
+
+            const ctx = document.getElementById('ucusGrafigi').getContext('2d');
+            
+           
+            if (myChart) myChart.destroy();
+
+            myChart = new Chart(ctx, {
+                type: 'pie', 
+                data: {
+                    labels: modeller,
+                    datasets: [{
+                        label: 'Toplam Uçuş Saati',
+                        data: saatler,
+                        backgroundColor: ['#3498db', '#2ecc71', '#f1c40f', '#e74c3c'],
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    scales: { y: { beginAtZero: true } }
+                }
+            });
+        });
+}
+
+    </script>
+</body>
+</html>
